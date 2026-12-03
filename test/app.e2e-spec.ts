@@ -9,6 +9,8 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 import { beforeEach, afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import request from 'supertest';
+import { randomUUID } from 'node:crypto';
+import { envs } from '../src/config/envs.js';
 import { ReportsModule } from '../src/reports/reports.module.js';
 import { AuthModule } from '../src/auth/auth.module.js';
 import { Report } from '../src/reports/entities/report.entity.js';
@@ -37,6 +39,8 @@ describe('AppController (e2e)', () => {
   let emails: unknown[][];
   let uploadFails: boolean;
   let emailFails: boolean;
+  const originalSecret = envs.auth.sessionSecret;
+  const originalMunicipalIds = envs.auth.municipalUserIds;
 
   beforeEach(async () => {
     reports = [];
@@ -60,16 +64,17 @@ describe('AppController (e2e)', () => {
           reports.push(value);
           return value;
         },
-        find: async (options: unknown) => {
-          assert.deepEqual(options, { order: { createdAt: 'DESC' } });
-          return [...reports].reverse();
+        find: async (options: { where?: { createdBy: string }; order: unknown }) => {
+          assert.deepEqual(options.order, { createdAt: 'DESC' });
+          return reports.filter((report) => !options.where || report.createdBy === options.where.createdBy).reverse();
         },
       })
       .overrideProvider(getRepositoryToken(User))
       .useValue({
         findOne: async ({ where }: { where: { email: string } }) =>
           users.find((value) => value.email === where.email) ?? null,
-        create: (value: User) => value,
+        find: async () => users.map(({ id, name }) => ({ id, name })),
+        create: (value: User) => ({ ...value, id: randomUUID() }),
         save: async (value: User) => {
           users.push(value);
           return value;
@@ -109,6 +114,8 @@ describe('AppController (e2e)', () => {
   });
 
   afterEach(async () => {
+    envs.auth.sessionSecret = originalSecret;
+    envs.auth.municipalUserIds = originalMunicipalIds;
     await app.close();
   });
 
@@ -278,5 +285,35 @@ describe('AppController (e2e)', () => {
       .post('/api/auth/register')
       .send({ ...user, email: 'invalid', password: 'short' })
       .expect(400);
+  });
+  it('limita los reportes al autor y el listado de usuarios al municipio', async () => {
+    envs.auth.sessionSecret = 'test-session-secret-long-enough-for-hmac';
+    const server = app.getHttpServer();
+    const first = request.agent(server);
+    const second = request.agent(server);
+    const password = 'fixture-password';
+    const firstEmail = 'first@example.test';
+    const secondEmail = 'second@example.test';
+    for (const [agent, email] of [[first, firstEmail], [second, secondEmail]] as const) {
+      await agent.post('/api/auth/register').send({ name: email, email, password }).expect(201);
+      const login = await agent.post('/api/auth/login').send({ email, password }).expect(201);
+      assert.match(String(login.headers['set-cookie']), /HttpOnly.*SameSite=Strict/);
+    }
+
+    await request(server).get('/api/reports').expect(401);
+    await request(server).post('/api/reports').send(dto).expect(401);
+    const created = await first.post('/api/reports').field(dto).attach('photo', photo, 'report.png').expect(201);
+    assert.equal(created.body.createdBy, undefined);
+    assert.equal((await first.get('/api/reports').expect(200)).body.length, 1);
+    assert.equal((await second.get('/api/reports').expect(200)).body.length, 0);
+    await second.get('/api/users').expect(403);
+
+    envs.auth.municipalUserIds = [users[1].id];
+    assert.equal((await second.get('/api/reports').expect(200)).body.length, 1);
+    const list = await second.get('/api/users').expect(200);
+    assert.deepEqual(Object.keys(list.body[0]).sort(), ['id', 'name']);
+
+    await second.post('/api/auth/logout').expect(204);
+    await second.get('/api/reports').expect(401);
   });
 });
