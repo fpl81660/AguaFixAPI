@@ -49,6 +49,25 @@ jobs:
           TEST_DATABASE_URL: postgres://postgres@127.0.0.1:${{ job.services.postgres.ports[5432] }}/aguafix_test
       - if: github.event_name == 'pull_request'
         run: docker build --tag aguafix-api:verification .
+      - name: Verify the production container
+        if: github.event_name == 'pull_request'
+        env:
+          DB_HOST: 127.0.0.1
+          DB_PORT: ${{ job.services.postgres.ports[5432] }}
+          DB_USER: postgres
+          DB_PASSWORD: fixture
+          DB_NAME: aguafix_test
+          MAILER_SERVICE: gmail
+          MAILER_USER: sender@example.test
+          MAILER_TOKEN: fixture
+        run: |
+          set -euo pipefail
+          options=(--network host --env DB_HOST --env DB_PORT --env DB_USER --env DB_PASSWORD --env DB_NAME --env MAILER_SERVICE --env MAILER_USER --env MAILER_TOKEN)
+          docker run --rm "${options[@]}" aguafix-api:verification npm run migration:run:prod
+          docker run --detach --rm --name aguafix-smoke "${options[@]}" aguafix-api:verification
+          trap 'docker rm -f aguafix-smoke >/dev/null 2>&1 || true' EXIT
+          curl --silent --show-error --fail --retry 10 --retry-delay 1 --retry-all-errors http://127.0.0.1:3000/ | grep -Fx 'AguaFix API'
+          curl --silent --show-error --fail http://127.0.0.1:3000/api/health | jq -e '.status == "ok"'
 
   publish:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
@@ -71,7 +90,7 @@ jobs:
           tags: ${{ secrets.DOCKER_USER }}/aguafix-api:latest
 
   deploy:
-    if: github.event_name != 'workflow_dispatch' || !inputs.publish_only
+    if: vars.AWS_DEPLOY_ROLE_ARN != '' && (github.event_name != 'workflow_dispatch' || !inputs.publish_only)
     needs: publish
     runs-on: ubuntu-latest
     permissions:
