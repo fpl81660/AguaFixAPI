@@ -29,9 +29,7 @@ export class AuthService {
 
     await this.userRepository.save(user);
 
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const { password, ...result } = user;
-    return result;
+    return this.toPublicUser(user);
   }
 
   async login(loginDto: LoginDto) {
@@ -50,11 +48,21 @@ export class AuthService {
       throw new BadRequestException('Credenciales inválidas');
     }
 
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const { password, ...result } = user;
     return {
       message: 'Login exitoso',
-      user: result,
+      user: this.toPublicUser(user),
     };
+  }
+
+  findAll() {
+    return this.userRepository.find({
+      select: { id: true, name: true },
+      order: { name: 'ASC' },
+    });
+  }
+
+  private toPublicUser(user: User) {
+    const { id, name, email, isNotificationEnabled } = user;
+    return { id, name, email, isNotificationEnabled };
   }
 }
