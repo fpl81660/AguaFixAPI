@@ -12,5 +12,6 @@ dist
 test
 docs
 coverage
+frontend
 *.tsbuildinfo
 *.log

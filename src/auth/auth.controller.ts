@@ -1,9 +1,21 @@
-import { Controller, Post, Body, Res, HttpCode } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Header,
+  HttpCode,
+  Post,
+  Req,
+  Res,
+  UnauthorizedException,
+  UseGuards,
+} from '@nestjs/common';
 import type { Response } from 'express';
 import { AuthService } from './auth.service.js';
 import { CreateUserDto } from './dtos/create-user.dto.js';
 import { LoginDto } from './dtos/login.dto.js';
 import { envs } from '../config/envs.js';
+import { SessionGuard, type SessionRequest } from './session.guard.js';
 import { SessionService, sessionCookie, sessionDuration } from './session.service.js';
 
 const cookieOptions = {
@@ -44,5 +56,15 @@ export class AuthController {
   @HttpCode(204)
   logout(@Res({ passthrough: true }) response: Response): void {
     response.clearCookie(sessionCookie, cookieOptions);
+  }
+
+  @Get('session')
+  @UseGuards(SessionGuard)
+  @Header('Cache-Control', 'private, no-store')
+  session(@Req() request: SessionRequest) {
+    if (!request.sessionUser) {
+      throw new UnauthorizedException('Inicia sesi�n para continuar');
+    }
+    return request.sessionUser;
   }
 }

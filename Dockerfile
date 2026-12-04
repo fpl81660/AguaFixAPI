@@ -14,6 +14,7 @@ WORKDIR /app
 COPY --chown=node:node package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=build --chown=node:node /app/dist ./dist
+COPY --chown=node:node public ./public
 USER node
 EXPOSE 3000
 CMD ["node", "dist/main"]

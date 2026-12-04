@@ -119,7 +119,7 @@ describe('AppController (e2e)', () => {
     await app.close();
   });
 
-  it('crea un reporte, guarda las URLs y envía el correo después de guardar', async () => {
+  it('crea un reporte, guarda las URLs y env�a el correo despu�s de guardar', async () => {
     const result = await request(app.getHttpServer())
       .post('/api/reports')
       .field(dto)
@@ -204,7 +204,7 @@ describe('AppController (e2e)', () => {
     assert.deepEqual(events, ['upload', 'save', 'email']);
   });
 
-  it('rechaza un campo de archivo diferente y múltiples fotos', async () => {
+  it('rechaza un campo de archivo diferente y m�ltiples fotos', async () => {
     await request(app.getHttpServer())
       .post('/api/reports')
       .field(dto)
@@ -219,7 +219,7 @@ describe('AppController (e2e)', () => {
     assert.deepEqual(events, []);
   });
 
-  it('conserva la validación de severidad y teléfono y rechaza campos adicionales', async () => {
+  it('conserva la validaci�n de severidad y tel�fono y rechaza campos adicionales', async () => {
     for (const invalid of [
       { ...dto, severity: 'extrema' },
       { ...dto, reporterPhone: '1'.repeat(21) },
@@ -234,7 +234,7 @@ describe('AppController (e2e)', () => {
     assert.deepEqual(events, []);
   });
 
-  it('no guarda ni envía correo si falla S3', async () => {
+  it('no guarda ni env�a correo si falla S3', async () => {
     uploadFails = true;
     await request(app.getHttpServer())
       .post('/api/reports')
@@ -255,7 +255,7 @@ describe('AppController (e2e)', () => {
     assert.equal(reports.length, 1);
   });
 
-  it('mantiene registro, hash de contraseña e inicio de sesión', async () => {
+  it('mantiene registro, hash de contrase�a e inicio de sesi�n', async () => {
     const user = {
       name: 'Ciudadano',
       email: 'citizen@example.test',
@@ -295,11 +295,17 @@ describe('AppController (e2e)', () => {
     const firstEmail = 'first@example.test';
     const secondEmail = 'second@example.test';
     for (const [agent, email] of [[first, firstEmail], [second, secondEmail]] as const) {
-      await agent.post('/api/auth/register').send({ name: email, email, password }).expect(201);
+      const register = await agent.post('/api/auth/register')
+        .send({ name: email, email, password, isNotificationEnabled: false }).expect(201);
+      assert.equal(register.body.isNotificationEnabled, false);
       const login = await agent.post('/api/auth/login').send({ email, password }).expect(201);
       assert.match(String(login.headers['set-cookie']), /HttpOnly.*SameSite=Strict/);
     }
 
+    await request(server).get('/api/auth/session').expect(401);
+    const session = await first.get('/api/auth/session').expect(200);
+    assert.deepEqual(session.body, { id: users[0].id, isMunicipal: false });
+    assert.equal(session.headers['cache-control'], 'private, no-store');
     await request(server).get('/api/reports').expect(401);
     await request(server).post('/api/reports').send(dto).expect(401);
     const created = await first.post('/api/reports').field(dto).attach('photo', photo, 'report.png').expect(201);
@@ -309,11 +315,16 @@ describe('AppController (e2e)', () => {
     await second.get('/api/users').expect(403);
 
     envs.auth.municipalUserIds = [users[1].id];
+    assert.deepEqual((await second.get('/api/auth/session').expect(200)).body, {
+      id: users[1].id,
+      isMunicipal: true,
+    });
     assert.equal((await second.get('/api/reports').expect(200)).body.length, 1);
     const list = await second.get('/api/users').expect(200);
     assert.deepEqual(Object.keys(list.body[0]).sort(), ['id', 'name']);
 
     await second.post('/api/auth/logout').expect(204);
+    await second.get('/api/auth/session').expect(401);
     await second.get('/api/reports').expect(401);
   });
 });

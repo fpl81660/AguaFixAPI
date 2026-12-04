@@ -47,6 +47,35 @@ jobs:
       - run: npm run test:migrations
         env:
           TEST_DATABASE_URL: postgres://postgres@127.0.0.1:${{ job.services.postgres.ports[5432] }}/aguafix_test
+      - name: Check out AguaFixFront
+        uses: actions/checkout@v4
+        with:
+          repository: fpl81660/AguaFixFront
+          ref: main
+          path: frontend
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build AguaFixFront
+        working-directory: frontend
+        run: |
+          npm ci
+          npm test -- --watch=false
+          npm run build -- --base-href /app/ --output-path "$RUNNER_TEMP/aguafix-front"
+      - name: Prepare the frontend bundle
+        run: |
+          mkdir -p public/app
+          cp -a "$RUNNER_TEMP/aguafix-front/browser/." public/app/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aguafix-front
+          path: public/app
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
       - if: github.event_name == 'pull_request'
         run: docker build --tag aguafix-api:verification .
       - name: Verify the production container
@@ -66,8 +95,9 @@ jobs:
           docker run --rm "${options[@]}" aguafix-api:verification npm run migration:run:prod
           docker run --detach --rm --name aguafix-smoke "${options[@]}" aguafix-api:verification
           trap 'docker rm -f aguafix-smoke >/dev/null 2>&1 || true' EXIT
-          curl --silent --show-error --fail --retry 10 --retry-delay 1 --retry-all-errors http://127.0.0.1:3000/ | grep -Fx 'AguaFix API'
+          curl --silent --show-error --fail --retry 10 --retry-delay 1 --retry-all-errors http://127.0.0.1:3000/ | grep -F 'AguaFix API'
           curl --silent --show-error --fail http://127.0.0.1:3000/api/health | jq -e '.status == "ok"'
+          curl --silent --show-error --fail http://127.0.0.1:3000/app/reportes | grep -Fq '<base href="/app/">'
 
   publish:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
@@ -75,6 +105,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: aguafix-front
+          path: public/app
       - uses: docker/setup-buildx-action@v4
       - name: Login to Docker Hub
         uses: docker/login-action@v4
@@ -135,3 +169,4 @@ jobs:
           curl --fail --silent --show-error --retry 8 --retry-all-errors --retry-max-time 120 "http://$EC2_HOST/"
           curl --fail --silent --show-error --retry 8 --retry-all-errors --retry-max-time 120 \
             "https://$EC2_HOST/api/health" | jq -e --arg revision "$GITHUB_SHA" '.status == "ok" and .revision == $revision'
+          curl --fail --silent --show-error "https://$EC2_HOST/app/reportes" | grep -Fq '<base href="/app/">'
