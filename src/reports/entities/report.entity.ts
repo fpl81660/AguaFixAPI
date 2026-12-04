@@ -31,6 +31,9 @@ export class Report {
   @Column({ default: false })
   isResolved: boolean;
 
+  @Column({ type: 'uuid', nullable: true, select: false })
+  createdBy?: string | null;
+
   @CreateDateColumn({ type: 'timestamp' })
   createdAt: Date;
 }

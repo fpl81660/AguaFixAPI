@@ -7,9 +7,9 @@ import { DataSource } from 'typeorm';
 import { Report } from '../src/reports/entities/report.entity.js';
 import { User } from '../src/auth/entities/user.entity.js';
 import { InitialMigration1789084970215 } from '../src/db/migrations/1789084970215-InitialMigration.js';
+import { AddReportCreator1796300000000 } from '../src/db/migrations/1796300000000-AddReportCreator.js';
 import { AddReportPhotos1792713600000 } from '../src/db/migrations/1792713600000-AddReportPhotos.js';
 
-// Solo se ejecuta con npm run test:migrations contra una base desechable *_test.
 const url = process.env.TEST_DATABASE_URL;
 if (!url || !new URL(url).pathname.endsWith('_test')) {
   throw new Error(
@@ -32,7 +32,11 @@ describe('Migraciones en PostgreSQL', () => {
       schema,
       synchronize: false,
       entities: [Report, User],
-      migrations: [InitialMigration1789084970215, AddReportPhotos1792713600000],
+      migrations: [
+        InitialMigration1789084970215,
+        AddReportPhotos1792713600000,
+        AddReportCreator1796300000000,
+      ],
       extra: { options: `-c search_path=${schema},public` },
     }).initialize();
   });
@@ -45,9 +49,13 @@ describe('Migraciones en PostgreSQL', () => {
     }
   });
 
-  it('aplica ambas migraciones en una base vacía y permite guardar las URLs', async () => {
+  it('aplica las migraciones y conserva los reportes al eliminar a su autor', async () => {
     await dataSource.runMigrations();
     const repository = dataSource.getRepository(Report);
+    const [user] = await dataSource.query(
+      'INSERT INTO "SYSTEM_USER" (name, email, password) VALUES ($1, $2, $3) RETURNING id',
+      ['Ciudadano', 'migration@example.test', 'fixture'],
+    );
     const report = await repository.save(
       repository.create({
         address: 'Prueba',
@@ -56,12 +64,19 @@ describe('Migraciones en PostgreSQL', () => {
         reporterPhone: '5551234567',
         photoUrl: 'https://example.test/reports/photo.png',
         repairPhotoUrl: null,
+        createdBy: user.id,
       }),
     );
     const stored = await repository.findOneByOrFail({ id: report.id });
     assert.equal(stored.photoUrl, report.photoUrl);
     assert.equal(stored.repairPhotoUrl, null);
     assert.deepEqual(await dataSource.runMigrations(), []);
+    await dataSource.query('DELETE FROM "SYSTEM_USER" WHERE id = $1', [user.id]);
+    const [previousReport] = await dataSource.query(
+      'SELECT "createdBy" FROM "WATER_REPORT" WHERE id = $1',
+      [report.id],
+    );
+    assert.equal(previousReport.createdBy, null);
   });
 
   it('conserva reportes anteriores y permite revertir solo la migración nueva', async () => {

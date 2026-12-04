@@ -1,20 +1,40 @@
 name: Build and publish AguaFix
 
 on:
+  pull_request:
+    branches: [main]
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      publish_only:
+        description: Publicar la imagen inicial antes de crear la EC2
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: docker-publish-${{ github.ref }}
+  group: aguafix-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  publish:
+  verify:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: aguafix_test
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres -d aguafix_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -24,8 +44,38 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+      - run: npm run test:migrations
+        env:
+          TEST_DATABASE_URL: postgres://postgres@127.0.0.1:${{ job.services.postgres.ports[5432] }}/aguafix_test
+      - if: github.event_name == 'pull_request'
+        run: docker build --tag aguafix-api:verification .
+      - name: Verify the production container
+        if: github.event_name == 'pull_request'
+        env:
+          DB_HOST: 127.0.0.1
+          DB_PORT: ${{ job.services.postgres.ports[5432] }}
+          DB_USER: postgres
+          DB_PASSWORD: fixture
+          DB_NAME: aguafix_test
+          MAILER_SERVICE: gmail
+          MAILER_USER: sender@example.test
+          MAILER_TOKEN: fixture
+        run: |
+          set -euo pipefail
+          options=(--network host --env DB_HOST --env DB_PORT --env DB_USER --env DB_PASSWORD --env DB_NAME --env MAILER_SERVICE --env MAILER_USER --env MAILER_TOKEN)
+          docker run --rm "${options[@]}" aguafix-api:verification npm run migration:run:prod
+          docker run --detach --rm --name aguafix-smoke "${options[@]}" aguafix-api:verification
+          trap 'docker rm -f aguafix-smoke >/dev/null 2>&1 || true' EXIT
+          curl --silent --show-error --fail --retry 10 --retry-delay 1 --retry-all-errors http://127.0.0.1:3000/ | grep -Fx 'AguaFix API'
+          curl --silent --show-error --fail http://127.0.0.1:3000/api/health | jq -e '.status == "ok"'
+
+  publish:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v4
       - name: Login to Docker Hub
         uses: docker/login-action@v4
         with:
@@ -36,4 +86,52 @@ jobs:
         with:
           context: .
           push: true
+          build-args: APP_REVISION=${{ github.sha }}
           tags: ${{ secrets.DOCKER_USER }}/aguafix-api:latest
+
+  deploy:
+    if: vars.AWS_DEPLOY_ROLE_ARN != '' && (github.event_name != 'workflow_dispatch' || !inputs.publish_only)
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Authenticate to AWS
+        uses: aws-actions/configure-aws-credentials@v5
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Deploy with SSH
+        shell: bash
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+          EC2_KNOWN_HOSTS: ${{ secrets.EC2_KNOWN_HOSTS }}
+          EC2_ENDPOINT_ID: ${{ vars.EC2_ENDPOINT_ID }}
+          EC2_PRIVATE_IP: ${{ vars.EC2_PRIVATE_IP }}
+        run: |
+          set -euo pipefail
+          [[ "$EC2_HOST" =~ ^[a-z0-9][a-z0-9.-]+$ ]]
+          [[ "$EC2_ENDPOINT_ID" =~ ^eice-[a-f0-9]+$ ]]
+          [[ "$EC2_PRIVATE_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ -n "$EC2_SSH_KEY" && -n "$EC2_KNOWN_HOSTS" ]]
+          umask 077
+          ssh_dir=$(mktemp -d)
+          trap 'rm -f "$ssh_dir/id_ed25519" "$ssh_dir/known_hosts"; rmdir "$ssh_dir"' EXIT
+          printf '%s\n' "$EC2_SSH_KEY" > "$ssh_dir/id_ed25519"
+          printf '%s\n' "$EC2_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          ssh -i "$ssh_dir/id_ed25519" -o IdentitiesOnly=yes -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes -o HostKeyAlias=aguafix-ec2 \
+            -o "UserKnownHostsFile=$ssh_dir/known_hosts" -o ConnectTimeout=30 \
+            -o "ProxyCommand=aws ec2-instance-connect open-tunnel --instance-connect-endpoint-id $EC2_ENDPOINT_ID --private-ip-address $EC2_PRIVATE_IP --remote-port 22" \
+            "ubuntu@$EC2_HOST" 'sudo /usr/local/sbin/aguafix-deploy'
+      - name: Verify public revision
+        shell: bash
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --retry 8 --retry-all-errors --retry-max-time 120 "http://$EC2_HOST/"
+          curl --fail --silent --show-error --retry 8 --retry-all-errors --retry-max-time 120 \
+            "https://$EC2_HOST/api/health" | jq -e --arg revision "$GITHUB_SHA" '.status == "ok" and .revision == $revision'

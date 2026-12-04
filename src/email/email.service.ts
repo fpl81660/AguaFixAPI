@@ -17,20 +17,27 @@ export class EmailService {
     });
   }
 
-  async sendEmail(to: string, subject: string, template: string) {
+  async sendEmail(
+    to: string,
+    subject: string,
+    template: string,
+    attachments?: nodemailer.SendMailOptions['attachments'],
+  ) {
     try {
       const info = await this.transporter.sendMail({
         from: envs.mailer.user,
         to,
         subject,
         html: template,
+        attachments,
       });
       this.logger.log(
         `Email enviado correctamente a ${to} - ID: ${info.messageId}`,
       );
       return true;
     } catch (error) {
-      this.logger.error(`Error enviando email a ${to}`, error);
+      const code = error instanceof Error && 'code' in error ? error.code : undefined;
+      this.logger.error(`Error enviando la notificación${code ? ` (${code})` : ''}`);
       return false;
     }
   }

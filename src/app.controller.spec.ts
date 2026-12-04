@@ -17,8 +17,8 @@ describe('AppController', () => {
   });
 
   describe('root', () => {
-    it('should return "Hello World!"', () => {
-      assert.equal(appController.getHello(), 'Hello World!');
+    it('should return "AguaFix API"', () => {
+      assert.equal(appController.getHello(), 'AguaFix API');
     });
   });
 });
