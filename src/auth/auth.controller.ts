@@ -63,7 +63,7 @@ export class AuthController {
   @Header('Cache-Control', 'private, no-store')
   session(@Req() request: SessionRequest) {
     if (!request.sessionUser) {
-      throw new UnauthorizedException('Inicia sesi�n para continuar');
+      throw new UnauthorizedException('Inicia sesión para continuar');
     }
     return request.sessionUser;
   }

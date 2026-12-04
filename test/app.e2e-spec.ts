@@ -119,7 +119,7 @@ describe('AppController (e2e)', () => {
     await app.close();
   });
 
-  it('crea un reporte, guarda las URLs y env�a el correo despu�s de guardar', async () => {
+  it('crea un reporte, guarda las URLs y envía el correo después de guardar', async () => {
     const result = await request(app.getHttpServer())
       .post('/api/reports')
       .field(dto)
@@ -204,7 +204,7 @@ describe('AppController (e2e)', () => {
     assert.deepEqual(events, ['upload', 'save', 'email']);
   });
 
-  it('rechaza un campo de archivo diferente y m�ltiples fotos', async () => {
+  it('rechaza un campo de archivo diferente y múltiples fotos', async () => {
     await request(app.getHttpServer())
       .post('/api/reports')
       .field(dto)
@@ -219,7 +219,7 @@ describe('AppController (e2e)', () => {
     assert.deepEqual(events, []);
   });
 
-  it('conserva la validaci�n de severidad y tel�fono y rechaza campos adicionales', async () => {
+  it('conserva la validación de severidad y teléfono y rechaza campos adicionales', async () => {
     for (const invalid of [
       { ...dto, severity: 'extrema' },
       { ...dto, reporterPhone: '1'.repeat(21) },
@@ -234,7 +234,7 @@ describe('AppController (e2e)', () => {
     assert.deepEqual(events, []);
   });
 
-  it('no guarda ni env�a correo si falla S3', async () => {
+  it('no guarda ni envía correo si falla S3', async () => {
     uploadFails = true;
     await request(app.getHttpServer())
       .post('/api/reports')
@@ -255,7 +255,7 @@ describe('AppController (e2e)', () => {
     assert.equal(reports.length, 1);
   });
 
-  it('mantiene registro, hash de contrase�a e inicio de sesi�n', async () => {
+  it('mantiene registro, hash de contraseña e inicio de sesión', async () => {
     const user = {
       name: 'Ciudadano',
       email: 'citizen@example.test',
